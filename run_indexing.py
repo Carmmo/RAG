@@ -12,6 +12,9 @@ import yaml
 import torch
 import numpy as np
 
+# Créer le dossier results AVANT d'initialiser le logger fichier
+os.makedirs("results", exist_ok=True)
+
 from pipelines.indexing_pipeline import run_indexing_pipeline
 
 logging.basicConfig(

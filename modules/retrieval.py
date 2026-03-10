@@ -53,19 +53,20 @@ def _load_index_and_chunks(config: dict):
 
 def _embed_query(query: str, config: dict) -> np.ndarray:
     """Génère l'embedding de la requête."""
+    import copy
     from modules.embedding import embed
 
     query_chunk = [{"chunk_id": -1, "text": query, "tokens_approx": len(query.split())}]
 
-    # Utiliser le préfixe "query: " si configuré avec E5/BGE
-    embedding_cfg = config.get("embedding", {})
+    config_copy = copy.deepcopy(config)
+    embedding_cfg = config_copy.get("embedding", {})
     prefix_cfg = embedding_cfg.get("prefixe_contexte", {})
     if prefix_cfg.get("enabled", False):
         original_prefix = prefix_cfg.get("valeur", "")
         if "passage:" in original_prefix:
             prefix_cfg["valeur"] = "query: "
 
-    vectors, _ = embed(query_chunk, config)
+    vectors, _ = embed(query_chunk, config_copy)
     return vectors[0]
 
 
