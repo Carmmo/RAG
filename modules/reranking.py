@@ -81,7 +81,8 @@ def rerank(query: str, chunks: List[Dict], config: dict) -> List[Dict]:
 
     logger.info(f"Reranking termine : {len(results)} chunks retenus")
 
-    # Libérer la mémoire
-    torch.cuda.empty_cache()
+    # Libérer la mémoire GPU si disponible
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     return results

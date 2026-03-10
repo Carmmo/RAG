@@ -83,7 +83,8 @@ def run_indexing_pipeline(config: dict) -> None:
     # Étape 5 : Indexation
     index(vectors, enriched_chunks, config)
 
-    # Nettoyage mémoire GPU
-    torch.cuda.empty_cache()
+    # Nettoyage mémoire GPU si disponible
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     logger.info(f"=== Pipeline d'indexation termine pour {exp_id} ===")

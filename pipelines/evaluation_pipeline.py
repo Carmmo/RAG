@@ -150,7 +150,8 @@ def run_evaluation_pipeline(
         all_results.append(result)
 
         # Libérer la mémoire GPU entre les expériences
-        torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     # Export Excel
     export_results(all_results, output_path)

@@ -41,7 +41,7 @@ embedding:
   # Par phrase : all-MiniLM-L6-v2, all-mpnet-base-v2
   # Par document : nomic-embed-text, text-embedding-3-small
   # Contextuel : BGE-M3, E5-large
-  device: "cuda:0"
+  device: "cpu"
   batch_size: 32  # 32 | 64
   normalisation_vecteurs: true
   dimension_troncature:
@@ -82,7 +82,7 @@ generation:
   taille_max_reponse: 512  # en tokens
   prompt_systeme: true
   citation_sources: false
-  device: "cuda:1"
+  device: "cpu"
 
 # --- Évaluation ---
 evaluation:

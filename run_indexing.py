@@ -71,7 +71,8 @@ def main():
                 logger.error(f"Erreur pour {exp_id} : {e}")
                 continue
 
-            torch.cuda.empty_cache()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     else:
         # Config par défaut

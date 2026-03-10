@@ -43,7 +43,7 @@ BASELINE = {
     },
     "embedding": {
         "modele": "all-MiniLM-L6-v2",
-        "device": "cuda:0",
+        "device": "cpu",
         "batch_size": 32,
         "normalisation_vecteurs": True,
         "dimension_troncature": {"enabled": False, "valeur": 256},
@@ -74,7 +74,7 @@ BASELINE = {
         "taille_max_reponse": 512,
         "prompt_systeme": True,
         "citation_sources": False,
-        "device": "cuda:1",
+        "device": "cpu",
     },
     "evaluation": {
         "judge_model": "llama3.1:8b",

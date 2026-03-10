@@ -146,7 +146,8 @@ def evaluate_ragas(
 
     logger.info(f"Evaluation terminee. Score global : {scores_moyens['score_global']}")
 
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     return {
         "scores_moyens": scores_moyens,

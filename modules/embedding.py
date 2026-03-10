@@ -136,7 +136,7 @@ def embed(chunks: List[Dict], config: dict) -> Tuple[np.ndarray, List[Dict]]:
 
     embedding_cfg = config.get("embedding", {})
     model_name = embedding_cfg.get("modele", "all-MiniLM-L6-v2")
-    device = embedding_cfg.get("device", "cuda:0")
+    device = embedding_cfg.get("device", "cpu")
     batch_size = embedding_cfg.get("batch_size", 32)
     normalize = embedding_cfg.get("normalisation_vecteurs", True)
 
@@ -171,7 +171,8 @@ def embed(chunks: List[Dict], config: dict) -> Tuple[np.ndarray, List[Dict]]:
 
     logger.info(f"Embeddings generes : shape={vectors.shape}")
 
-    # Libérer la mémoire GPU
-    torch.cuda.empty_cache()
+    # Libérer la mémoire GPU si disponible
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     return vectors, chunks

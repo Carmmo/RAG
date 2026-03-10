@@ -78,5 +78,6 @@ def run_inference_batch(queries: List[str], config: dict) -> List[Dict]:
         result = run_inference_pipeline(query, config)
         results.append(result)
 
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return results
