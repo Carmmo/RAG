@@ -36,6 +36,8 @@ def main():
                         help="Chemin du fichier Excel de sortie")
     parser.add_argument("--exp-ids", nargs="+", default=None,
                         help="IDs spécifiques d'expériences à évaluer")
+    parser.add_argument("--no-resume", action="store_true",
+                        help="Ignorer le checkpoint et tout réévaluer depuis zéro")
     args = parser.parse_args()
 
     os.makedirs("results", exist_ok=True)
@@ -66,6 +68,7 @@ def main():
         dataset_path=args.dataset,
         output_path=args.output,
         experiment_ids=args.exp_ids,
+        resume=not args.no_resume,
     )
 
     logger.info("Evaluation terminee")

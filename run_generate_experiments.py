@@ -1,13 +1,28 @@
 """
 Génération automatique des expériences YAML.
-Crée une config baseline + une expérience par variation d'un seul paramètre.
-Sauvegarde dans config/experiments/ et génère config/experiments_index.csv.
+
+Deux modes :
+  1. Mode unitaire (par défaut) : baseline + 1 variation par paramètre.
+     python run_generate_experiments.py
+
+  2. Mode combinatoire (--combine) : produit cartésien de toutes les valeurs passées.
+     python run_generate_experiments.py --combine \
+         --cleaning.enlever_accents true false \
+         --embedding.modele all-MiniLM-L6-v2 all-mpnet-base-v2 \
+         --chunking.taille 128 256 512
+
+Sauvegarde dans config/experiments/ et génère config/experiments/experiments_index.csv.
 """
 
 import os
+import sys
 import copy
 import csv
+import json
 import logging
+import argparse
+import itertools
+from typing import List, Tuple, Any
 
 import yaml
 
@@ -86,7 +101,7 @@ BASELINE = {
 }
 
 # ============================================================
-# VARIATIONS : (description, chemin_paramètre, valeur)
+# VARIATIONS unitaires : (description, chemin_paramètre, valeur)
 # ============================================================
 VARIATIONS = [
     # --- Cleaning ON/OFF ---
@@ -219,6 +234,10 @@ VARIATIONS = [
 ]
 
 
+# ============================================================
+# UTILS
+# ============================================================
+
 def _set_nested(d: dict, keys: list, value):
     """Définit une valeur dans un dict imbriqué."""
     for key in keys[:-1]:
@@ -226,23 +245,74 @@ def _set_nested(d: dict, keys: list, value):
     d[keys[-1]] = value
 
 
-def generate_experiments():
-    """Génère toutes les configs d'expérience."""
-    output_dir = "config/experiments"
-    os.makedirs(output_dir, exist_ok=True)
+def _get_nested(d: dict, keys: list):
+    """Récupère une valeur dans un dict imbriqué."""
+    for key in keys:
+        d = d[key]
+    return d
 
+
+def _parse_value(raw: str):
+    """Convertit une valeur CLI string en type Python approprié."""
+    # Booléens
+    if raw.lower() == "true":
+        return True
+    if raw.lower() == "false":
+        return False
+    # JSON (pour les dicts/listes)
+    if raw.startswith("{") or raw.startswith("["):
+        return json.loads(raw)
+    # Nombres
+    try:
+        if "." in raw:
+            return float(raw)
+        return int(raw)
+    except ValueError:
+        pass
+    return raw
+
+
+def _short_value_name(value) -> str:
+    """Crée un nom court pour une valeur (pour les noms de fichiers)."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, dict):
+        # Prendre les valeurs significatives du dict
+        parts = []
+        for k, v in value.items():
+            if k == "enabled":
+                continue
+            parts.append(str(v))
+        return "_".join(parts) if parts else "dict"
+    s = str(value).replace(".", "").replace(":", "").replace("/", "").replace(" ", "")
+    return s[:20]
+
+
+def _save_experiment(exp: dict, exp_num: int, output_dir: str) -> str:
+    """Sauvegarde un fichier YAML d'expérience, retourne le nom du fichier."""
+    filename = f"exp_{exp_num:04d}.yaml"
+    exp_path = os.path.join(output_dir, filename)
+    with open(exp_path, "w", encoding="utf-8") as f:
+        yaml.dump(exp, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    return filename
+
+
+# ============================================================
+# MODE 1 : UNITAIRE (1 variation par expérience)
+# ============================================================
+
+def generate_experiments_unitaire(output_dir: str) -> List[dict]:
+    """Génère baseline + 1 variation par paramètre."""
     experiments = []
     exp_num = 0
 
     # Baseline
     baseline = copy.deepcopy(BASELINE)
-    baseline["experiment_id"] = f"exp_{exp_num:03d}_baseline"
-    exp_path = os.path.join(output_dir, f"exp_{exp_num:03d}.yaml")
-    with open(exp_path, "w", encoding="utf-8") as f:
-        yaml.dump(baseline, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    baseline["experiment_id"] = f"exp_{exp_num:04d}_baseline"
+    filename = _save_experiment(baseline, exp_num, output_dir)
     experiments.append({
         "exp_id": baseline["experiment_id"],
-        "file": f"exp_{exp_num:03d}.yaml",
+        "file": filename,
         "variation": "baseline",
         "parametre": "-",
         "valeur": "-",
@@ -253,7 +323,7 @@ def generate_experiments():
     # Variations
     for var_name, keys, value in VARIATIONS:
         exp = copy.deepcopy(BASELINE)
-        exp_id = f"exp_{exp_num:03d}_{var_name}"
+        exp_id = f"exp_{exp_num:04d}_{var_name}"
         exp["experiment_id"] = exp_id
 
         if len(keys) == 1:
@@ -261,35 +331,209 @@ def generate_experiments():
         else:
             _set_nested(exp, keys, value)
 
-        exp_path = os.path.join(output_dir, f"exp_{exp_num:03d}.yaml")
-        with open(exp_path, "w", encoding="utf-8") as f:
-            yaml.dump(exp, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
-
-        param_str = ".".join(keys)
-        val_str = str(value) if not isinstance(value, dict) else str(value)
-
+        filename = _save_experiment(exp, exp_num, output_dir)
         experiments.append({
             "exp_id": exp_id,
-            "file": f"exp_{exp_num:03d}.yaml",
+            "file": filename,
             "variation": var_name,
-            "parametre": param_str,
-            "valeur": val_str,
+            "parametre": ".".join(keys),
+            "valeur": str(value),
         })
         logger.info(f"  {exp_id}")
         exp_num += 1
 
-    # Index CSV
+    return experiments
+
+
+# ============================================================
+# MODE 2 : COMBINATOIRE (produit cartésien)
+# ============================================================
+
+def _parse_combine_args(argv: List[str]) -> List[Tuple[str, List[Any]]]:
+    """
+    Parse les arguments du mode combinatoire.
+
+    Entrée CLI :
+        --cleaning.enlever_accents true false --embedding.modele model1 model2
+
+    Retourne :
+        [("cleaning.enlever_accents", [True, False]),
+         ("embedding.modele", ["model1", "model2"])]
+    """
+    axes = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith("--") and arg != "--combine":
+            param_name = arg[2:]  # enlever --
+            values = []
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                values.append(_parse_value(argv[i]))
+                i += 1
+            if values:
+                axes.append((param_name, values))
+        else:
+            i += 1
+    return axes
+
+
+def generate_experiments_combinatoire(axes: List[Tuple[str, List[Any]]], output_dir: str) -> List[dict]:
+    """
+    Génère le produit cartésien de toutes les combinaisons de paramètres.
+
+    Args:
+        axes: Liste de (nom_paramètre, [valeur1, valeur2, ...])
+        output_dir: Répertoire de sortie.
+
+    Returns:
+        Liste des métadonnées d'expériences.
+    """
+    # Afficher un résumé avant de générer
+    total = 1
+    logger.info("Axes de variation :")
+    for param_name, values in axes:
+        logger.info(f"  {param_name} : {values} ({len(values)} valeurs)")
+        total *= len(values)
+    logger.info(f"Combinaisons totales : {total}")
+
+    # Générer le produit cartésien
+    param_names = [name for name, _ in axes]
+    value_lists = [values for _, values in axes]
+
+    experiments = []
+    exp_num = 0
+
+    for combination in itertools.product(*value_lists):
+        exp = copy.deepcopy(BASELINE)
+
+        # Construire le nom d'expérience
+        name_parts = []
+        variation_parts = []
+
+        for param_name, value in zip(param_names, combination):
+            keys = param_name.split(".")
+            short_param = keys[-1]
+            short_val = _short_value_name(value)
+            name_parts.append(f"{short_param}_{short_val}")
+            variation_parts.append(f"{param_name}={value}")
+
+            # Appliquer la valeur dans la config
+            if len(keys) == 1:
+                if isinstance(value, dict):
+                    exp[keys[0]] = {**exp.get(keys[0], {}), **value}
+                else:
+                    exp[keys[0]] = value
+            else:
+                _set_nested(exp, keys, value)
+
+        exp_id = f"exp_{exp_num:04d}_{'__'.join(name_parts)}"
+        # Tronquer si trop long pour le filesystem
+        if len(exp_id) > 200:
+            exp_id = f"exp_{exp_num:04d}_combo"
+        exp["experiment_id"] = exp_id
+
+        filename = _save_experiment(exp, exp_num, output_dir)
+
+        experiments.append({
+            "exp_id": exp_id,
+            "file": filename,
+            "variation": " + ".join(variation_parts),
+            "parametre": " | ".join(param_names),
+            "valeur": " | ".join(str(v) for v in combination),
+        })
+        logger.info(f"  {exp_id}")
+        exp_num += 1
+
+    return experiments
+
+
+# ============================================================
+# SAUVEGARDE INDEX CSV
+# ============================================================
+
+def _save_index(experiments: List[dict], output_dir: str):
+    """Sauvegarde l'index CSV des expériences."""
     index_path = os.path.join(output_dir, "experiments_index.csv")
     with open(index_path, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["exp_id", "file", "variation", "parametre", "valeur"])
         writer.writeheader()
         writer.writerows(experiments)
-
-    logger.info(f"\n{len(experiments)} experiences generees dans {output_dir}")
     logger.info(f"Index sauvegarde dans {index_path}")
 
+
+# ============================================================
+# MAIN
+# ============================================================
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Génération d'expériences RAG",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Exemples :
+
+  # Mode unitaire (baseline + 1 variation par paramètre)
+  python run_generate_experiments.py
+
+  # Mode combinatoire (produit cartésien)
+  python run_generate_experiments.py --combine \\
+      --cleaning.enlever_accents true false \\
+      --embedding.modele all-MiniLM-L6-v2 all-mpnet-base-v2 \\
+      --chunking.taille 128 256 512
+
+  # Combinaison modèle embedding × stratégie retrieval × reranking on/off
+  python run_generate_experiments.py --combine \\
+      --embedding.modele all-MiniLM-L6-v2 BGE-M3 E5-large \\
+      --retrieval.strategie dense sparse hybride \\
+      --reranking.enabled true false
+
+  # Valeurs JSON pour les sous-dicts
+  python run_generate_experiments.py --combine \\
+      --chunking.overlap '{"enabled":true,"taille":32}' '{"enabled":true,"taille":64}' '{"enabled":false,"taille":0}'
+""",
+    )
+    parser.add_argument("--combine", action="store_true",
+                        help="Mode combinatoire : produit cartésien de tous les paramètres donnés")
+    parser.add_argument("--output-dir", type=str, default="config/experiments",
+                        help="Répertoire de sortie (défaut: config/experiments)")
+    parser.add_argument("--clean", action="store_true",
+                        help="Supprimer les expériences existantes avant de générer")
+
+    # On parse seulement les arguments connus, le reste est pour le mode combinatoire
+    args, remaining = parser.parse_known_args()
+
+    output_dir = args.output_dir
+
+    # Nettoyage si demandé
+    if args.clean and os.path.exists(output_dir):
+        import glob
+        for f in glob.glob(os.path.join(output_dir, "exp_*.yaml")):
+            os.remove(f)
+        index_csv = os.path.join(output_dir, "experiments_index.csv")
+        if os.path.exists(index_csv):
+            os.remove(index_csv)
+        logger.info(f"Repertoire {output_dir} nettoye")
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    if args.combine:
+        # Mode combinatoire
+        axes = _parse_combine_args(remaining)
+        if not axes:
+            logger.error("Mode --combine sans paramètres. Exemple :")
+            logger.error("  python run_generate_experiments.py --combine --embedding.modele model1 model2")
+            sys.exit(1)
+        experiments = generate_experiments_combinatoire(axes, output_dir)
+    else:
+        # Mode unitaire
+        experiments = generate_experiments_unitaire(output_dir)
+
+    _save_index(experiments, output_dir)
+
+    logger.info(f"\n{len(experiments)} experiences generees dans {output_dir}")
     return experiments
 
 
 if __name__ == "__main__":
-    generate_experiments()
+    main()
